@@ -6,7 +6,7 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types src/game/check.ts"
+    "test": "node --experimental-strip-types src/game/check.ts && node --experimental-strip-types src/orientador/check.mjs"
   },
   "dependencies": {
     "phaser": "^3.90.0"

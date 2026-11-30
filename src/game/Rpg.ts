@@ -1,3 +1,4 @@
+import { inQuest, returnToQuest } from '../orientador/bridge.ts';
 import Phaser from 'phaser';
 import { GameAudio } from './audio.ts';
 import { cinematic } from './cinematics.ts';
@@ -88,6 +89,7 @@ export class Rpg extends Phaser.Scene {
     window.addEventListener('pagehide',()=>this.write());
     window.addEventListener('blur',()=>{this.touch.clear();this.write();});
     this.show('title');
+    if(inQuest()&&this.save)this.resume();
   }
   private resizeLayout(){
     const frame=this.mobileUi.root.parentElement!;
@@ -251,7 +253,7 @@ export class Rpg extends Phaser.Scene {
       panel.append(element('h2',end[0]),element('p',end[1]),element('p',s.evidence.length+'/4 pruebas revisadas. Desenlace de un caso ficticio.'));
       this.mobileButton(panel,{label:'Volver a jugar',action:()=>this.replay()},'mobile-primary');
       this.mobileButton(panel,{label:'Elegir otra profesión',action:()=>this.changeProfession()});
-      this.mobileButton(panel,{label:'Menú principal',action:()=>this.show('title')});
+      this.mobileButton(panel,{label:'Menú principal',action:()=>this.leaveGame()});
       return;
     }
     const doc=documents[this.docIndex];
@@ -262,7 +264,7 @@ export class Rpg extends Phaser.Scene {
       this.mobileButton(panel,{label:'Reanudar',action:()=>this.show(this.pauseReturn)},'mobile-primary');
       this.mobileButton(panel,{label:'Controles',action:()=>this.options('controls','pause')});
       this.mobileButton(panel,{label:'Configuración',action:()=>this.options('settings','pause')});
-      this.mobileButton(panel,{label:'Guardar y volver al menú',action:()=>this.leaveGame()});
+      this.mobileButton(panel,{label:inQuest()?'Guardar y volver a VocaQuest':'Guardar y volver al menú',action:()=>this.leaveGame()});
       return;
     }
     if(view==='controls'){
@@ -465,7 +467,7 @@ export class Rpg extends Phaser.Scene {
     const id=avatars[this.selected];
     const alias=this.alias.value.trim().replace(/\s+/g,' ').slice(0,18)||people[id].name;
     this.fade(()=>{
-      this.commit({...fresh(id),alias,map:'street',...street.spawn});
+      this.commit({...fresh(id),alias,careerId:this.save?.careerId,recommendationIds:this.save?.recommendationIds,map:'street',...street.spawn});
       this.openWorld();this.show('world');
     });
   }
@@ -610,7 +612,7 @@ export class Rpg extends Phaser.Scene {
         {label:'REANUDAR',action:()=>this.show(this.pauseReturn)},
         {label:'CONTROLES',action:()=>this.options('controls','pause')},
         {label:'CONFIGURACIÓN',action:()=>this.options('settings','pause')},
-        {label:'GUARDAR Y VOLVER AL MENÚ',action:()=>this.leaveGame()}
+        {label:inQuest()?'GUARDAR Y VOLVER A VOCAQUEST':'GUARDAR Y VOLVER AL MENÚ',action:()=>this.leaveGame()}
       ];
       entries.forEach((e,i)=>this.button(98,93+i*38,284,31,e));
       return;
@@ -668,10 +670,10 @@ export class Rpg extends Phaser.Scene {
     this.label(56,183,'Desenlace de un caso ficticio.',10,{fill:color.muted});
     this.button(52,215,177,30,{label:'VOLVER A JUGAR',action:()=>this.replay()});
     this.button(235,215,193,30,{label:'ELEGIR OTRA PROFESIÓN',action:()=>this.changeProfession()});
-    this.button(151,251,178,27,{label:'MENÚ PRINCIPAL',action:()=>this.show('title')});
+    this.button(151,251,178,27,{label:'MENÚ PRINCIPAL',action:()=>this.leaveGame()});
   }
   private newSelection(){this.fade(()=>{this.alias.value='';this.selected=0;this.show('avatar');});}
-  private leaveGame(){this.write();this.chat=undefined;this.show('title');}
+  private leaveGame(){this.write();this.chat=undefined;inQuest()?returnToQuest():this.show('title');}
   private replay(){
     const s=this.save!;
     this.alias.value=s.alias??'';this.selected=avatars.indexOf(s.avatar);this.startNew();
