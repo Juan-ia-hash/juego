@@ -6,9 +6,12 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
-    "test": "node --experimental-strip-types src/game/check.ts && node --experimental-strip-types src/orientador/check.mjs"
+    "test": "node --experimental-strip-types src/game/check.ts && node --experimental-strip-types src/orientador/check.mjs && node --experimental-strip-types src/game/stories/check.mjs && node --experimental-strip-types src/game/audio.check.mjs"
   },
   "dependencies": {
+    "@fontsource/pixelify-sans": "^5.3.0",
+    "@fontsource/press-start-2p": "^5.3.0",
+    "@fontsource/vt323": "^5.3.0",
     "phaser": "^3.90.0"
   },
   "devDependencies": {

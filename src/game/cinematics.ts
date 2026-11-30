@@ -1,9 +1,10 @@
+import type { Person, Character } from './derecho.ts';
 import type Phaser from 'phaser';
 import type { Node } from './derecho.ts';
 import type { Avatar } from './state.ts';
 import { sprite } from './sprites.ts';
 
-export function cinematic(scene:Phaser.Scene, layer:Phaser.GameObjects.Container, node:Node, avatar:Avatar, mobile?:()=>{width:number;height:number;artHeight:number}) {
+export function cinematic(scene:Phaser.Scene, layer:Phaser.GameObjects.Container, node:Node, avatar:Avatar, companion:Person, character:(id:Person)=>Character, mobile?:()=>{width:number;height:number;artHeight:number}) {
   const g=scene.add.graphics();
   layer.add(g);
   const r=(x:number,y:number,w:number,h:number,c:number)=>g.fillStyle(c).fillRect(x,y,w,h);
@@ -15,7 +16,7 @@ export function cinematic(scene:Phaser.Scene, layer:Phaser.GameObjects.Container
   const meeting=node.scene==='negotiation';
   const office=node.scene==='valeria';
   const wall=office?0x899b8b:meeting?0x9b8392:0xa59482;
-  r(0,0,480,320,0x65526c);
+  r(0,0,480,320,0x514c91);
   q([[0,0],[480,0],[480,139],[0,169]],wall);
   q([[0,166],[480,134],[480,320],[0,320]],0x8a6965);
   q([[0,166],[480,134],[480,145],[0,179]],0x594b62);
@@ -42,8 +43,8 @@ export function cinematic(scene:Phaser.Scene, layer:Phaser.GameObjects.Container
   }
   r(210,46,35,31,0x645367);r(213,49,29,25,0xd6b89c);r(219,56,17,13,0x8d9293);
   r(87,142,17,18,0xb67970);r(83,139,24,5,0xcb9b82);r(91,120,10,19,0x597c73);r(83,123,12,8,0x789a81);r(99,116,11,12,0x6c9782);
-  const person=sprite(scene,layer,345,168,node.speaker,2.85);
-  const guest=meeting?sprite(scene,layer,234,170,'max',1.8):undefined;
+  const person=sprite(scene,layer,345,168,node.speaker,2.85,character(node.speaker));
+  const guest=meeting?sprite(scene,layer,234,170,companion,1.8,character(companion)):undefined;
   const props=scene.add.graphics();
   layer.add(props);
   props.fillStyle(0x52404f).fillRect(182,164,13,37).fillRect(367,166,12,30);

@@ -14,7 +14,7 @@ export const rooms = [
   { name: 'Sala de negociación', color: 0x987a59, type: 'negotiation' }
 ].map((room, i) => ({ ...room, x: 16 + (i % 4) * 218, y: i < 4 ? 22 : 328, top: i < 4 }));
 
-export type Target = { x: number; y: number; label: string; person?: Person; node?: string; doc?: string; note?: string; door?: 'street' | 'office' };
+export type Target = { x: number; y: number; label: string; person?: Person; node?: string; doc?: string; note?: string; door?: 'street' | 'office'; unlock?:string; nodes?:Record<string,string> };
 export const targets: Target[] = [
   { x: 109, y: 437, label: 'Recepcionista', person: 'reception', node: 'welcome' },
   { x: 775, y: 139, label: 'Dra. Valeria', person: 'valeria', node: 'brief' },

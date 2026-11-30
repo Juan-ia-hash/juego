@@ -1,31 +1,36 @@
+import { audioSettings } from './audioSettings.ts';
+import { fonts, palette } from '../design.ts';
 import { inQuest, returnToQuest } from '../orientador/bridge.ts';
 import Phaser from 'phaser';
-import { GameAudio } from './audio.ts';
-import { cinematic } from './cinematics.ts';
-import { choose, documents, endings, getNode, missions, people } from './derecho.ts';
+import { audioManager } from './audio.ts';
+import type { cinematic } from './cinematics.ts';
+import type { Campaign } from './campaign.ts';
+import { choose, people } from './derecho.ts';
 import type { Node } from './derecho.ts';
-import { nodeForTarget } from './floor.ts';
 import type { Target } from './floor.ts';
 import { cream, pixelPanel, professionArt, professionThumbnail } from './panels.ts';
 import { professions } from './professions.ts';
 import { sprite } from './sprites.ts';
-import { avatars, collect, fresh, load, persist } from './state.ts';
+import { avatars, fresh, load, persist } from './state.ts';
 import type { Save } from './state.ts';
 import { city, street } from './streets.ts';
 import { insideSpawn, World } from './world.ts';
 import { currentLayout, desktopSize } from './responsive.ts';
 import { element, MobileUi } from './mobileUi.ts';
 
-type View='title'|'avatar'|'profession'|'intro'|'world'|'dialog'|'pause'|'settings'|'controls'|'inventory'|'document'|'note'|'resolution'|'end';
+type View='title'|'avatar'|'profession'|'intro'|'world'|'dialog'|'pause'|'settings'|'controls'|'inventory'|'missions'|'document'|'note'|'resolution'|'end';
 type Conversation={node:Node;draft:Save;reaction?:string;next?:string;closing?:boolean};
 type Entry={label:string;action:()=>void;disabled?:boolean};
 type Button={draw:(active:boolean)=>void;activate:()=>void;disabled:boolean};
-const color={cream:'#fff0c9',muted:'#c8b4bd',gold:'#f4cd83',dark:'#332747',rose:'#f1b6a7'};
-const introRole=professions[0].intro;
+const color={cream:'#fff7d6',muted:'#c8b4bd',gold:'#fff2a1',dark:'#172554',rose:'#f1b6a7'};
+
+const officeMaps:Record<string,()=>Promise<typeof import('./officeArt.ts').officeArt>>={estudio:()=>import('./officeArt.ts').then(module=>module.officeArt)};
 
 export class Rpg extends Phaser.Scene {
   private view:View='title';
-  private save=load();
+  private save:Save|null;
+  private campaign:Campaign;
+  private cinematic?:typeof cinematic;
   private selected=0;
   private world?:World;
   private backdrop?:Phaser.GameObjects.Container;
@@ -58,10 +63,10 @@ export class Rpg extends Phaser.Scene {
   private optionsReturn:View='title';
   private docReturn:View='world';
   private docIndex=0;
-  private audioEngine=new GameAudio();
+  private audioEngine=audioManager;
   private saveAvailable=true;
 
-  constructor(){super('Rpg');}
+  constructor(campaign:Campaign){super('Rpg');this.campaign=campaign;this.save=load(undefined,campaign.id);}
 
   create(){
     this.alias=document.querySelector<HTMLInputElement>('#alias')!;
@@ -72,12 +77,12 @@ export class Rpg extends Phaser.Scene {
     observer.observe(this.mobileUi.root.parentElement!);
     window.addEventListener('resize',resize);
     this.events.once('shutdown',()=>{observer.disconnect();window.removeEventListener('resize',resize);});
-    this.keys=this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,E,Z,ENTER,I,ESC,ONE,TWO,THREE',true) as typeof this.keys;
+    this.keys=this.input.keyboard!.addKeys('W,A,S,D,UP,DOWN,LEFT,RIGHT,E,Z,ENTER,I,M,ESC,ONE,TWO,THREE',true) as typeof this.keys;
     this.input.addPointer(2);
     this.input.on('pointerdown',()=>this.audioEngine.enable());
     this.input.keyboard!.on('keydown',(e:KeyboardEvent)=>{
       if(e.target===this.alias) return;
-      if(this.mode!=='desktop'&&e.target instanceof HTMLButtonElement&&(e.code==='Enter'||e.code==='Space')) return;
+      if(e.target instanceof HTMLButtonElement&&(e.code==='Enter'||e.code==='Space')) return;
       this.audioEngine.enable();
       if(!e.repeat) this.command(e.code);
     });
@@ -120,7 +125,7 @@ export class Rpg extends Phaser.Scene {
     const chat=this.chat!;
     this.backdrop=this.add.container(0,0).setDepth(-1);
     this.backdrop.cameraFilter|=this.cameras.main.id;
-    this.stage=cinematic(this,this.backdrop,chat.node,chat.draft.avatar,()=>{
+    this.stage=this.cinematic!(this,this.backdrop,chat.node,chat.draft.avatar,this.campaign.guest,id=>this.campaign.character(id),()=>{
       const width=this.scale.width,height=this.scale.height;
       return {width,height,artHeight:this.mobileDialog?.dialog.offsetTop??height/2};
     });
@@ -153,9 +158,9 @@ export class Rpg extends Phaser.Scene {
     const s=this.save;
     if(view==='world'&&s){
       const objective=s.map==='street'?(s.mission===0?'Entra al estudio jurídico.':'Regresa al estudio jurídico.'):
-        s.mission===3?'Investiga las pruebas: '+s.evidence.length+'/4.':missions[Math.min(s.mission,6)][1];
-      this.mobileHud=this.mobileUi.explore(objective,s.alias??people[s.avatar].name,()=>this.show('inventory'),
-        ()=>this.interact(),()=>this.back(),(dir,id,down)=>{
+        this.campaign.objective(s);
+      this.mobileHud=this.mobileUi.explore(this.campaign.chapter(s),objective,s.alias??people[s.avatar].name,()=>this.show('inventory'),
+        ()=>this.interact(),()=>this.back(),()=>this.show('missions'),(dir,id,down)=>{
           const key=dir+':'+id;
           if(down){this.audioEngine.enable();this.touch.add(key);}else this.touch.delete(key);
         });
@@ -163,14 +168,14 @@ export class Rpg extends Phaser.Scene {
     }
     if(view==='dialog'||view==='resolution'){
       const chat=this.chat!;
-      const dialogue=this.mobileUi.dialog(view==='resolution'?'Desenlace':people[chat.node.speaker].name);
+      const dialogue=this.mobileUi.dialog(view==='resolution'?'Desenlace':this.campaign.character(chat.node.speaker).name);
       this.mobileDialog=dialogue;
       const back=this.mobileUi.button({label:'B',action:()=>this.back()},'mobile-dialog-back');
       back.setAttribute('aria-label',view==='resolution'?'B · Continuar al resumen':'B · Pausa');
       dialogue.header.append(back);
       if(view==='resolution'||chat.node.mode==='importante')this.mobileStage();
       if(view==='resolution'){
-        dialogue.line.textContent=endings[chat.draft.ending!][1];
+        dialogue.line.textContent=this.campaign.ending(chat.draft.ending!)[1];
         this.mobileButton(dialogue.options,{label:'Continuar',action:()=>this.fade(()=>{this.chat=undefined;this.show('end');})},'mobile-primary');
       } else {
         this.line=chat.closing?chat.node.followUp??'':chat.reaction??chat.node.text;
@@ -192,6 +197,7 @@ export class Rpg extends Phaser.Scene {
       this.mobileButton(panel,{label:'Continuar',action:()=>this.resume(),disabled:!s});
       this.mobileButton(panel,{label:'Configuración',action:()=>this.options('settings','title')});
       this.mobileButton(panel,{label:'Controles',action:()=>this.options('controls','title')});
+      this.mobileButton(panel,{label:'Cambiar de caso',action:()=>this.switchCase()});
       return;
     }
     if(view==='avatar'){
@@ -240,7 +246,7 @@ export class Rpg extends Phaser.Scene {
     }
     if(view==='intro'){
       const panel=this.mobileUi.screen('Derecho');
-      panel.append(element('p',introRole));
+      panel.append(element('p',this.campaign.intro));
       if(s)panel.append(element('p','Comenzar reemplazará tu partida guardada.'));
       this.mobileButton(panel,{label:'Comenzar',action:()=>this.startNew()},'mobile-primary');
       this.mobileButton(panel,{label:'B · Volver',action:()=>this.show('profession')});
@@ -248,17 +254,16 @@ export class Rpg extends Phaser.Scene {
     }
     if(view==='end'&&s?.ending){
       this.mobileCity();
-      const end=endings[s.ending];
+      const end=this.campaign.ending(s.ending);
       const panel=this.mobileUi.screen('Capítulo completado');
-      panel.append(element('h2',end[0]),element('p',end[1]),element('p',s.evidence.length+'/4 pruebas revisadas. Desenlace de un caso ficticio.'));
+      panel.append(element('h2',end[0]),element('p',end[1]),element('p',s.evidence.length+' objetos revisados. Desenlace de un caso ficticio.'));
       this.mobileButton(panel,{label:'Volver a jugar',action:()=>this.replay()},'mobile-primary');
       this.mobileButton(panel,{label:'Elegir otra profesión',action:()=>this.changeProfession()});
       this.mobileButton(panel,{label:'Menú principal',action:()=>this.leaveGame()});
       return;
     }
-    const doc=documents[this.docIndex];
     const headings:Partial<Record<View,string>>={pause:'Partida en pausa',settings:'Configuración',controls:'Controles',
-      inventory:'Expediente',document:doc?.name,note:'Estudio jurídico'};
+      note:'Estudio jurídico'};
     const panel=this.mobileUi.screen(headings[view]??'');
     if(view==='pause'){
       this.mobileButton(panel,{label:'Reanudar',action:()=>this.show(this.pauseReturn)},'mobile-primary');
@@ -269,36 +274,88 @@ export class Rpg extends Phaser.Scene {
     }
     if(view==='controls'){
       panel.append(element('p','Mantén presionada una dirección para caminar. Usa A para interactuar, B para pausar o volver, y toca una alternativa para responder.'));
-      panel.append(element('p','También puedes usar WASD o flechas, E o Enter, Esc y las teclas 1, 2 y 3.'));
+      panel.append(element('p','También puedes usar WASD o flechas, E o Enter, I para el inventario y M para las misiones.'));
     }
-    if(view==='settings'){
-      for(const kind of ['music','effects'] as const)this.mobileButton(panel,{
-        label:(kind==='music'?'Música':'Efectos')+' · '+(this.audioEngine[kind]?'Sí':'No'),
-        action:()=>{this.audioEngine.toggle(kind);this.show('settings');}
-      });
-    }
-    if(view==='inventory'){
-      const saved=documents.filter(d=>s?.evidence.includes(d.id));
-      panel.append(element('p',saved.length+'/4 pruebas revisadas'));
-      if(!saved.length)panel.append(element('p','Aquí aparecerán los documentos que revises.'));
-      saved.forEach(d=>this.mobileButton(panel,{label:d.name,action:()=>{
-        this.docIndex=documents.indexOf(d);this.docReturn='inventory';this.show('document');
-      }}));
-    }
-    if(view==='document')panel.append(element('p',doc.body),element('small','Guardado en el expediente'));
     if(view==='note')panel.append(element('p',this.line));
     this.mobileButton(panel,{label:'B · Volver',action:()=>this.back()});
   }
 
-  private write(){if(this.save)this.saveAvailable=persist(this.save);}
+  private questOverlay(view:View){
+    const item=this.campaign.items[this.docIndex];
+    const title=view==='missions'?'Registro de misiones':view==='inventory'?'Inventario':item?.name??'Objeto';
+    const panel=this.mobileUi.screen(title,'quest-overlay');
+    if(view==='inventory'){
+      const items=this.campaign.items.filter(entry=>this.save?.evidence.includes(entry.id));
+      panel.append(element('p',items.length+(items.length===1?' objeto guardado':' objetos guardados')));
+      if(!items.length)panel.append(element('p','Aquí aparecerán las pistas y objetos que recojas.'));
+      for(const entry of items){
+        const b=this.mobileButton(panel,{label:entry.name,action:()=>{
+          this.docIndex=this.campaign.items.indexOf(entry);this.docReturn='inventory';this.show('document');
+        }},'quest-item');
+        const icon=element('span','','item-icon '+(entry.icon??'document'));
+        icon.setAttribute('aria-hidden','true');b.prepend(icon);
+      }
+    }
+    if(view==='missions'&&this.save){
+      const m=this.campaign.mission(this.save);
+      panel.append(element('h2',this.campaign.chapter(this.save)),element('p',m?.title??'Caso completado'),
+        element('p',m?.description??'El desenlace se guardó en tu aventura.'),
+        element('p',m?this.campaign.objective(this.save):'Objetivo completado'));
+      const journal=element('ul','','quest-journal');
+      for(const {mission,status} of this.campaign.journal(this.save)){
+        if(status==='locked')continue;
+        const row=element('li');
+        row.append(element('span',mission.title),element('small',status==='completed'?'Completada':'En curso'));
+        journal.append(row);
+      }
+      panel.append(journal);
+    }
+    if(view==='document'&&item){
+      const icon=element('span','','item-icon '+(item.icon??'document'));
+      icon.setAttribute('aria-hidden','true');panel.prepend(icon);
+      panel.append(element('p',item.kind));
+      if(item.description)panel.append(element('p',item.description,'quest-item-description'));
+      panel.append(element('p',item.body),element('small','Guardado en el inventario'));
+    }
+    this.mobileButton(panel,{label:'Volver',action:()=>this.back()});
+  }
+  private notify(...messages:string[]){
+    const frame=this.mobileUi.root.parentElement!;
+    let list=frame.querySelector<HTMLElement>('.quest-notices');
+    if(!list){
+      list=element('div','','quest-notices');list.setAttribute('role','status');
+      frame.append(list);
+    }
+    for(const message of messages.filter(Boolean)){
+      const toast=element('div',message,'quest-toast');
+      list.append(toast);
+      this.time.delayedCall(3900,()=>toast.remove());
+    }
+  }
+  private progression(old:Save,next:Save){
+    if(old.mission===next.mission)return false;
+    this.audioEngine.play('complete');
+    if(!next.ending){this.audioEngine.cue('mission');this.audioEngine.play('mission');}
+    const previous=this.campaign.mission(old);
+    const mission=this.campaign.mission(next);
+    this.notify(previous?.notice??'Objetivo completado',
+      mission&&this.campaign.chapter(old)!==this.campaign.chapter(next)?'Nuevo capítulo desbloqueado · '+this.campaign.chapter(next):'',
+      mission?'Nueva misión: '+mission.title:'Caso completado');
+    return !!mission&&this.campaign.chapter(old)!==this.campaign.chapter(next);
+  }
+
+  private write(){if(this.save)this.saveAvailable=persist(this.save,undefined,this.campaign.id);}
   private commit(save:Save){this.save=save;this.world?.setSave(save);this.write();}
   private command(code:string){
     if(this.blocked)return;
+    if(code==='KeyI'&&this.view==='inventory'){this.show('world');return;}
+    if(code==='KeyM'&&this.view==='missions'){this.show('world');return;}
     const confirm=['Enter','KeyE','KeyZ','Space'].includes(code);
     if(code==='Escape'){this.back();return;}
     if(this.view==='world'){
       if(confirm)this.interact();
       if(code==='KeyI')this.show('inventory');
+      if(code==='KeyM')this.show('missions');
       return;
     }
     if(this.view==='avatar'&&(code==='ArrowLeft'||code==='ArrowRight')){
@@ -335,12 +392,12 @@ export class Rpg extends Phaser.Scene {
     if(here==='world'||here==='dialog'){this.pauseReturn=here;this.show('pause');return;}
     if(here==='pause'){this.show(this.pauseReturn);return;}
     if(here==='settings'||here==='controls'){this.show(this.optionsReturn);return;}
-    if(here==='inventory'||here==='note'){this.show('world');return;}
+    if(here==='inventory'||here==='note'||here==='missions'){this.show('world');return;}
     if(here==='document'){this.show(this.docReturn);return;}
     if(here==='resolution'){this.chat=undefined;this.show('end');return;}
     if(here==='avatar'||here==='profession'||here==='intro'||here==='end')this.show('title');
   }
-  private fade(action:()=>void,style:'black'|'bands'='black'){
+  private fade(action:()=>void|Promise<void>,style:'black'|'bands'='black'){
     if(this.blocked)return;
     this.blocked=true;this.touch.clear();this.alias.style.visibility='hidden';
     this.audioEngine.play('transition');
@@ -358,14 +415,16 @@ export class Rpg extends Phaser.Scene {
     };
     this.tweens.addCounter({from:0,to:1,duration:440,onUpdate:t=>{
       paint(t.getValue()??0,true);
-    },onComplete:()=>{
-      action();
+    },onComplete:async()=>{
+      try{await action();}catch{this.notify('No se pudo cargar la escena. Intenta de nuevo.');}
       this.tweens.addCounter({from:1,to:0,duration:430,onUpdate:t=>paint(t.getValue()??0,false),
         onComplete:()=>{shade.destroy();cover.remove();this.alias.style.visibility='';this.blocked=false;}});
     }});
   }
-  private label(x:number,y:number,value:string,size=12,opts:{center?:boolean;fill?:string;bold?:boolean;wrap?:number;stroke?:string}={}){
-    const label=this.add.text(x,y,value,{fontFamily:'monospace',fontSize:size+'px',color:opts.fill??color.cream,
+  private label(x:number,y:number,value:string,size=12,opts:{center?:boolean;fill?:string;bold?:boolean;wrap?:number;stroke?:string;font?:string}={}){
+    const family=opts.font??(size>=17?fonts.title:fonts.ui);
+    const pixels=family===fonts.title&&!opts.font?Math.round(size*.74):size;
+    const label=this.add.text(x,y,value,{fontFamily:family,fontSize:pixels+'px',color:opts.fill??color.cream,
       fontStyle:opts.bold?'bold':'normal',align:opts.center?'center':'left',wordWrap:{width:opts.wrap??480,useAdvancedWrap:false},
       stroke:opts.stroke,strokeThickness:opts.stroke?3:0,lineSpacing:2}).setOrigin(opts.center?.5:0,0);
     this.ui.add(label);return label;
@@ -382,8 +441,8 @@ export class Rpg extends Phaser.Scene {
     const twoLines=label.length>(w-19)/(size*.62);
     const text=this.label(x+10,y+(twoLines?0:Math.floor((h-size-2)/2)),label,size,{wrap:w-19,bold:true,fill:disabled?color.muted:light?color.dark:color.cream});
     const draw=(active:boolean)=>{
-      box.clear().fillStyle(light?0xca9b8e:0x29253f).fillRect(x,y,w,h);
-      box.fillStyle(active?(light?0xffe3a4:0xc38b87):light?0xf5d9ad:0x48405d).fillRect(x+2,y+2,w-4,h-4);
+      box.clear().fillStyle(light?0xca9b8e:palette.deep).fillRect(x,y,w,h);
+      box.fillStyle(active?(light?0xffe3a4:palette.gold):light?0xf5d9ad:0x244998).fillRect(x+2,y+2,w-4,h-4);
       if(active)box.fillStyle(light?0x825070:cream).fillRect(x+3,y+4,2,h-8);
       text.setColor(disabled?color.muted:(light||active)?color.dark:color.cream);
     };
@@ -393,9 +452,9 @@ export class Rpg extends Phaser.Scene {
     this.buttons.push({draw,activate,disabled});draw(index===this.choice&&!disabled);
   }
   private darkBackdrop(){
-    const g=this.graphics().fillStyle(0x22243c).fillRect(0,0,480,320);
-    for(let x=10;x<480;x+=19)for(let y=8;y<320;y+=19)if((x+y)%3===0)g.fillStyle(0x3e3655,.75).fillRect(x,y,2,2);
-    g.fillStyle(0x5f4b69).fillRect(0,49,480,2).fillRect(0,286,480,2);
+    const g=this.graphics().fillStyle(palette.deep).fillRect(0,0,480,320);
+    for(let x=10;x<480;x+=19)for(let y=8;y<320;y+=19)if((x+y)%3===0)g.fillStyle(0x344997,.75).fillRect(x,y,2,2);
+    g.fillStyle(palette.violet).fillRect(0,49,480,2).fillRect(0,286,480,2);
   }
   private titleArt(){
     this.backdrop=this.add.container(-80,0).setDepth(-1);
@@ -404,8 +463,8 @@ export class Rpg extends Phaser.Scene {
     const shade=this.graphics();
     shade.fillStyle(0x252541,.14).fillRect(0,0,480,320);
     for(let y=200;y<320;y+=12)shade.fillStyle(0x25213a,(y-187)/155).fillRect(0,y,480,12);
-    this.label(240,35,'MI PRIMER DÍA',38,{center:true,bold:true,fill:color.gold,stroke:'#3b304b'});
-    this.label(240,83,'DESCUBRE TU FUTURO',13,{center:true,bold:true,stroke:'#47405e'});
+    this.label(240,35,'MI PRIMER DÍA',25,{center:true,fill:color.gold,stroke:'#3b304b',font:fonts.title});
+    this.label(240,83,this.campaign.title.toUpperCase(),13,{center:true,bold:true,stroke:'#47405e'});
     this.panel(147,156,186,147);
     const entries:Entry[]=[
       {label:'JUGAR',action:()=>this.newSelection()},
@@ -414,6 +473,7 @@ export class Rpg extends Phaser.Scene {
       {label:'CONTROLES',action:()=>this.options('controls','title')}
     ];
     entries.forEach((e,i)=>this.button(160,168+i*31,160,27,e));
+    this.button(344,278,125,27,{label:'Cambiar de caso',action:()=>this.switchCase()});
   }
   private selection(){
     this.darkBackdrop();this.label(240,17,'ELIGE A TU PROTAGONISTA',19,{center:true,bold:true,fill:color.gold});
@@ -459,27 +519,32 @@ export class Rpg extends Phaser.Scene {
     professionArt(this.graphics(),175,55,professions[0].color,professions[0].icon);
     this.label(240,138,'DERECHO',23,{center:true,bold:true,fill:color.gold});
     this.panel(42,176,396,112,true);
-    this.label(59,192,introRole,13,{fill:color.dark,wrap:360});
+    this.label(59,192,this.campaign.intro,13,{fill:color.dark,wrap:360});
     this.button(163,250,154,25,{label:'COMENZAR',action:()=>this.startNew()},true);
     if(this.save)this.label(240,295,'Comenzar reemplazará tu partida guardada.',10,{center:true,fill:color.muted});
   }
   private startNew(){
     const id=avatars[this.selected];
     const alias=this.alias.value.trim().replace(/\s+/g,' ').slice(0,18)||people[id].name;
-    this.fade(()=>{
+    this.fade(async()=>{
       this.commit({...fresh(id),alias,careerId:this.save?.careerId,recommendationIds:this.save?.recommendationIds,map:'street',...street.spawn});
-      this.openWorld();this.show('world');
+      await this.openWorld();this.show('world');
+      this.notify('Nueva misión: '+(this.campaign.mission(this.save!)?.title??''));
     });
   }
   private resume(){
     if(!this.save)return;
-    this.fade(()=>{
+    this.fade(async()=>{
       if(this.save?.ending){this.show('end');return;}
-      this.openWorld();this.show('world');
+      await this.openWorld();this.show('world');
+      if(this.save?.mission===0)this.notify('Nueva misión: '+(this.campaign.mission(this.save)?.title??''));
     });
   }
-  private openWorld(){
-    this.world?.destroy();this.world=this.save?new World(this,this.save):undefined;
+  private async openWorld(){
+        const save=this.save;
+    const drawOffice=save?.map==='street'?undefined:await officeMaps[this.campaign.maps.office]?.();
+    this.world?.destroy();
+    this.world=save?new World(this,save,this.campaign,drawOffice):undefined;
     if(this.world){
       this.world.layer.setDepth(-2);
       this.world.layer.cameraFilter|=this.hudCamera.id;
@@ -489,14 +554,15 @@ export class Rpg extends Phaser.Scene {
   private drawHud(){
     const s=this.save!;
     const mission=s.map==='street'?(s.mission===0?'Entra al estudio jurídico.':'Regresa al estudio jurídico.'):
-      s.mission===3?'Investiga las pruebas: '+s.evidence.length+'/4.':missions[Math.min(s.mission,6)][1];
+      this.campaign.objective(s);
     const g=this.graphics();
-    g.fillStyle(0x25253e,.9).fillRect(8,8,350,34).fillRect(373,8,99,34);
-    g.fillStyle(0xd5a48c).fillRect(8,40,350,2).fillRect(373,40,99,2);
-    this.areaText=this.label(17,12,this.world?.area??'',10,{fill:color.gold,bold:true});
+    g.fillStyle(0x25253e,.9).fillRect(8,8,350,34).fillRect(373,8,99,46);
+    g.fillStyle(0xd5a48c).fillRect(8,40,350,2).fillRect(373,52,99,2);
+    this.label(17,11,this.campaign.chapter(s),9,{fill:color.gold,wrap:330,font:fonts.title});
     this.objectiveText=this.label(17,25,mission,10,{fill:color.cream,wrap:330});
     const bag=this.label(382,12,'I  EXPEDIENTE',10,{fill:color.cream,bold:true});
-    this.label(382,25,(s.alias??people[s.avatar].name).slice(0,14),10,{fill:color.gold});
+    this.label(382,26,(s.alias??people[s.avatar].name).slice(0,14),9,{fill:color.gold});
+    this.label(382,38,'M  MISIONES',10,{fill:color.cream,bold:true}).setInteractive({useHandCursor:true}).on('pointerdown',()=>this.show('missions'));
     bag.setInteractive({useHandCursor:true}).on('pointerdown',()=>this.show('inventory'));
     this.interaction=this.label(240,291,'',11,{center:true,stroke:'#3a2c46',bold:true});
     this.interaction.setInteractive({useHandCursor:true}).on('pointerdown',()=>this.interact());
@@ -506,32 +572,37 @@ export class Rpg extends Phaser.Scene {
     const t=this.world?.near,s=this.save;
     if(!t||!s)return;
     if(t.door){
-      this.fade(()=>{
+      this.fade(async()=>{
         this.commit({...s,map:t.door,...(t.door==='office'?insideSpawn:{x:384,y:255})});
-        this.openWorld();this.show('world');
+        await this.openWorld();this.show('world');
       });
       return;
     }
     if(t.doc){
-      this.docIndex=documents.findIndex(d=>d.id===t.doc);
+      this.docIndex=this.campaign.items.findIndex(d=>d.id===t.doc);
       this.docReturn='world';
-      const next=collect(s,t.doc);
-      if(next.mission!==s.mission)this.audioEngine.play('mission');
-      this.commit(next);this.show('document');return;
+      const next=this.campaign.take(s,t.doc);
+      const item=this.campaign.items[this.docIndex];
+      if(next!==s){this.audioEngine.play(item.icon==='letter'?'clue':'pickup');this.audioEngine.cue('evidence');}
+      if(next!==s)this.notify(item.pickup??'Has obtenido '+item.name,...(s.evidence.length?[]:['Presiona I para revisar tus documentos']));
+      const changed=this.progression(s,next);
+      this.commit(next);
+      if(changed)this.fade(()=>this.show('document'),'bands');else this.show('document');
+      return;
     }
     if(t.note){this.line=t.note;this.show('note');return;}
     this.openChat(t);
   }
   private openChat(t:Target){
     const s=this.save!;
-    const id=nodeForTarget(t,s);
-    const node=id&&getNode(id,s);
+    const id=this.campaign.targetNode(t,s);
+    const node=id&&this.campaign.node(id,s);
     if(!node){
       this.line=t.person==='reception'?'La doctora Valeria te espera en su oficina.':'Consulta el objetivo actual para saber qué hacer a continuación.';
       this.show('note');return;
     }
-    const open=()=>{this.chat={node,draft:s};this.show('dialog');};
-    if(node.mode==='importante')this.fade(open,'bands');else open();
+    const open=()=>{this.audioEngine.play('conversation');this.chat={node,draft:s};this.show('dialog');};
+    if(node.mode==='importante')this.fade(async()=>{this.cinematic??=(await import('./cinematics.ts')).cinematic;open();},'bands');else open();
   }
   private drawDialogue(){
     const chat=this.chat!;
@@ -539,14 +610,14 @@ export class Rpg extends Phaser.Scene {
     if(isMajor){
       this.backdrop=this.add.container(0,0).setDepth(-1);
       this.backdrop.cameraFilter|=this.cameras.main.id;
-      this.stage=cinematic(this,this.backdrop,chat.node,chat.draft.avatar);
+      this.stage=this.cinematic!(this,this.backdrop,chat.node,chat.draft.avatar,this.campaign.guest,id=>this.campaign.character(id));
     }
     this.panel(9,198,462,120,true);
     this.panel(18,181,161,24);
-    this.label(26,187,people[chat.node.speaker].name,11,{bold:true,fill:color.gold});
+    this.label(26,187,this.campaign.character(chat.node.speaker).name,11,{bold:true,fill:color.gold});
     this.line=chat.closing?chat.node.followUp??'':chat.reaction??chat.node.text;
     this.typed=0;this.nextType=0;
-    this.text=this.label(22,210,'',12,{fill:color.dark,wrap:430});
+    this.text=this.label(22,210,'',15,{fill:color.dark,wrap:430,font:fonts.story});
     this.continueMark=this.label(451,289,'▼',13,{fill:'#86546a',bold:true});
     const zone=this.add.zone(240,231,452,52).setInteractive();this.ui.add(zone);
     zone.on('pointerdown',()=>{
@@ -576,6 +647,7 @@ export class Rpg extends Phaser.Scene {
   private answer(index:number){
     const chat=this.chat;
     if(!chat||chat.reaction||chat.closing||this.blocked)return;
+    this.audioEngine.play('confirm');
     const choice=chat.node.choices[index];
     this.chat={node:chat.node,draft:choose(chat.draft,choice),reaction:choice.reply,next:choice.next};
     this.show('dialog');
@@ -586,15 +658,15 @@ export class Rpg extends Phaser.Scene {
     if(chat.node.followUp&&!chat.closing){
       this.chat={...chat,closing:true};this.show('dialog');return;
     }
-    const next=chat.next&&getNode(chat.next,chat.draft);
+    const next=chat.next&&this.campaign.node(chat.next,chat.draft);
     if(next){this.chat={node:next,draft:chat.draft};this.show('dialog');return;}
-    if(chat.draft.mission!==this.save?.mission)this.audioEngine.play('mission');
+    const changed=this.save?this.progression(this.save,chat.draft):false;
     this.commit(chat.draft);
     const done=()=>{
       if(chat.draft.ending){this.show('resolution');return;}
       this.chat=undefined;this.show('world');
     };
-    if(chat.node.mode==='importante')this.fade(done,'bands');else done();
+    if(chat.node.mode==='importante'||changed)this.fade(done,'bands');else done();
   }
   private options(view:'controls'|'settings',from:View){this.optionsReturn=from;this.show(view);}
   private menuOverlay(){
@@ -602,10 +674,10 @@ export class Rpg extends Phaser.Scene {
     if(!this.world||!this.world.layer.visible)this.darkBackdrop();
     else this.graphics().fillStyle(0x292341,.47).fillRect(0,0,480,320);
     this.panel(54,40,372,240);
-    const heading:Partial<Record<View,string>>={pause:'PARTIDA EN PAUSA',settings:'CONFIGURACIÓN',controls:'CONTROLES',inventory:'EXPEDIENTE',document:documents[this.docIndex]?.name,note:'ESTUDIO JURÍDICO'};
+    const heading:Partial<Record<View,string>>={pause:'PARTIDA EN PAUSA',settings:'CONFIGURACIÓN',controls:'CONTROLES',note:'ESTUDIO JURÍDICO'};
     this.label(240,56,heading[view]??'',17,{center:true,fill:color.gold,bold:true});
     if(view==='controls'){
-      ['WASD / Flechas     Caminar','E / Z / Enter      Interactuar y continuar','↑ / ↓ y Enter      Elegir una respuesta','1 / 2 / 3          Respuesta directa','I                  Abrir expediente','Esc                Pausa / Volver'].forEach((s,i)=>this.label(76,91+i*22,s,11));
+      ['WASD / Flechas     Caminar','E / Z / Enter      Interactuar y continuar','↑ / ↓ y Enter      Elegir una respuesta','1 / 2 / 3          Respuesta directa','I / M              Inventario / Misiones','Esc                Pausa / Volver'].forEach((s,i)=>this.label(76,91+i*22,s,11));
     }
     if(view==='pause'){
       const entries:Entry[]=[
@@ -617,46 +689,26 @@ export class Rpg extends Phaser.Scene {
       entries.forEach((e,i)=>this.button(98,93+i*38,284,31,e));
       return;
     }
-    if(view==='settings'){
-      (['music','effects'] as const).forEach((kind,i)=>this.button(80,96+i*45,320,35,{
-        label:(kind==='music'?'MÚSICA':'EFECTOS')+' · '+(this.audioEngine[kind]?'ACTIVADOS':'DESACTIVADOS'),
-        action:()=>{this.audioEngine.toggle(kind);this.show('settings');}
-      }));
-    }
-    if(view==='inventory'){
-      const saved=documents.filter(d=>this.save?.evidence.includes(d.id));
-      this.label(78,82,saved.length+'/4 pruebas revisadas',11,{fill:color.muted});
-      if(!saved.length)this.label(78,115,'Aquí aparecerán los documentos que revises.',12,{wrap:315});
-      saved.forEach((d,i)=>this.button(78,106+i*31,325,26,{label:d.name,action:()=>{
-        this.docIndex=documents.indexOf(d);this.docReturn='inventory';this.show('document');
-      }}));
-    }
-    if(view==='document'){
-      const d=documents[this.docIndex];
-      this.label(78,91,d.kind.toUpperCase(),10,{fill:color.rose,bold:true});
-      this.label(78,114,d.body,12,{wrap:320});
-      this.label(78,219,'GUARDADO EN EL EXPEDIENTE',10,{fill:color.gold});
-    }
     if(view==='note')this.label(78,107,this.line,13,{wrap:320});
     this.button(171,244,138,27,{label:'VOLVER',action:()=>this.back()});
   }
   private resolution(){
     const chat=this.chat!;
-    const end=endings[chat.draft.ending!];
+    const end=this.campaign.ending(chat.draft.ending!);
     this.backdrop=this.add.container(0,0).setDepth(-1);
     this.backdrop.cameraFilter|=this.cameras.main.id;
-    this.stage=cinematic(this,this.backdrop,chat.node,chat.draft.avatar);
+    this.stage=this.cinematic!(this,this.backdrop,chat.node,chat.draft.avatar,this.campaign.guest,id=>this.campaign.character(id));
     this.panel(9,198,462,120,true);
     this.panel(18,181,161,24);
     this.label(26,187,'DESENLACE',11,{bold:true,fill:color.gold});
-    this.label(22,212,end[1],12,{fill:color.dark,wrap:430});
+    this.label(22,212,end[1],15,{fill:color.dark,wrap:430,font:fonts.story});
     this.button(334,280,120,25,{label:'CONTINUAR',action:()=>this.fade(()=>{
       this.chat=undefined;this.show('end');
     })},true);
   }
   private ending(){
     const s=this.save!;
-    const end=endings[s.ending!];
+    const end=this.campaign.ending(s.ending!);
     this.backdrop=this.add.container(-111,0).setDepth(-1);
     this.backdrop.cameraFilter|=this.cameras.main.id;
     this.animation=city(this,this.backdrop,true);
@@ -665,12 +717,17 @@ export class Rpg extends Phaser.Scene {
     this.label(240,44,'CAPÍTULO COMPLETADO',13,{center:true,bold:true,fill:color.gold});
     this.label(240,68,end[0],20,{center:true,bold:true});
     this.label(56,104,end[1],12,{wrap:370});
-    const strategy=['Presentaste la autorización de la empresa.','Propusiste negociar las obligaciones de ambas partes.','Pediste retirar el reclamo de inmediato.'][s.strategy];
-    this.label(56,158,s.evidence.length+'/4 pruebas revisadas. '+(strategy??''),10,{fill:color.muted,wrap:370});
+    const strategy=this.campaign.strategy(s);
+    this.label(56,158,s.evidence.length+' objetos revisados. '+(strategy??''),10,{fill:color.muted,wrap:370});
     this.label(56,183,'Desenlace de un caso ficticio.',10,{fill:color.muted});
     this.button(52,215,177,30,{label:'VOLVER A JUGAR',action:()=>this.replay()});
     this.button(235,215,193,30,{label:'ELEGIR OTRA PROFESIÓN',action:()=>this.changeProfession()});
     this.button(151,251,178,27,{label:'MENÚ PRINCIPAL',action:()=>this.leaveGame()});
+  }
+  private switchCase(){
+    const url=new URL(location.href);
+    if(this.campaign.id==='original')url.searchParams.delete('caso');else url.searchParams.set('caso','original');
+    location.assign(url);
   }
   private newSelection(){this.fade(()=>{this.alias.value='';this.selected=0;this.show('avatar');});}
   private leaveGame(){this.write();this.chat=undefined;inQuest()?returnToQuest():this.show('title');}
@@ -683,6 +740,12 @@ export class Rpg extends Phaser.Scene {
     this.alias.value=s.alias??'';this.selected=avatars.indexOf(s.avatar);this.show('profession');
   }
   private show(view:View){
+    const previous=this.view;
+    if(previous!==view){
+      if(view==='inventory')this.audioEngine.play('inventory');
+      if(previous==='inventory'&&view!=='document')this.audioEngine.play('close');
+      if(view==='resolution')this.audioEngine.play('ending');
+    }
     this.view=view;this.alias.hidden=true;this.touch.clear();
     this.mobileUi.root.parentElement!.append(this.alias);
     this.mobileUi.reset(view);
@@ -695,7 +758,19 @@ export class Rpg extends Phaser.Scene {
     const menu=['title','avatar','profession','intro','end'].includes(view)||
       ((view==='controls'||view==='settings')&&this.optionsReturn==='title');
     this.world?.layer.setVisible(!menu);
-    this.audioEngine.track=menu?'title':(view==='resolution'||view==='dialog'&&this.chat?.node.mode==='importante')?'scene':'world';
+    if(view==='title')this.audioEngine.track='title';
+    else if(view==='avatar')this.audioEngine.track='avatar';
+    else if(view==='resolution'||view==='end')this.audioEngine.track='ending';
+    else if(view==='dialog'&&this.chat?.node.mode==='importante')this.audioEngine.track='scene';
+    else if(view==='world')this.audioEngine.track=this.campaign.mission(this.save!)?.id==='carta'?'mystery':'world';
+    if(view==='settings'){
+      this.mobileUi.root.hidden=false;
+      const settings=this.mobileUi.screen('Configuración de audio','quest-overlay');
+      settings.append(audioSettings(this.audioEngine));
+      this.mobileButton(settings,{label:'Volver',action:()=>this.back()});
+      return;
+    }
+    if(view==='inventory'||view==='document'||view==='missions'){this.mobileUi.root.hidden=false;this.questOverlay(view);return;}
     if(this.mode!=='desktop'){this.mobileView(view);return;}
     switch(view){
       case 'title':this.titleArt();break;
@@ -710,7 +785,7 @@ export class Rpg extends Phaser.Scene {
     }
   }
   update(t:number,dt:number){
-    this.audioEngine.update(t);
+
     this.animation?.(t);
     this.stage?.(t,!!this.chat?.reaction);
     if(this.view==='dialog'&&!this.blocked&&(this.text||this.mobileDialog)&&this.typed<this.line.length&&t>=this.nextType){

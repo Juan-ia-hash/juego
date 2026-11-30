@@ -1,10 +1,13 @@
+import { audioSettings } from '../game/audioSettings.ts';
+import type { Track } from '../game/audio.ts';
+import { createDialogue, typeDialogue } from '../game/dialogueUi.ts';
 import { avatars, eraseSave, load } from '../game/state.ts';
 import { people } from '../game/derecho.ts';
 import { artwork, portrait } from './art.ts';
 import { launchMission, missionRegistry } from './bridge.ts';
 import { careers, samples } from './catalog.ts';
-import { button, cost, duration, el, field, group, money, pair, setSound, values } from './components.ts';
-import { chapters, profileFrom, questions } from './interview.ts';
+import { button, cost, duration, el, field, group, money, pair, values, gameAudio } from './components.ts';
+import { chapters, chapterLead, profileFrom, questions } from './interview.ts';
 import { subjects } from './model.ts';
 import type { Career } from './model.ts';
 import { blank, eraseAdventure, readAdventure, writeAdventure } from './progress.ts';
@@ -12,8 +15,8 @@ import type { Adventure } from './progress.ts';
 import { mockRecommendations } from './recommend.ts';
 import './theme.css';
 
-type View='title'|'avatar'|'intro'|'interview'|'analysis'|'profile'|'recommendations'|'career'|'compare'|'journal'|'catalog'|'settings'|'credits'|'demo'|'erase';
-const intro='¡Bienvenido! Estás a punto de comenzar una aventura muy importante: descubrir qué caminos profesionales podrías explorar. Antes de salir al mundo, necesito conocer tus intereses, habilidades y expectativas. No existen respuestas correctas o incorrectas. Esta aventura se trata de descubrir qué te interesa.';
+type View='title'|'avatar'|'intro'|'greeting'|'interview'|'analysis'|'profile'|'recommendations'|'career'|'compare'|'journal'|'catalog'|'settings'|'credits'|'demo'|'erase';
+const intro='¡Bienvenido a Ciudad Horizonte! Estás a punto de comenzar una aventura muy importante: descubrir qué caminos profesionales podrías explorar. Antes de salir al mundo, necesito conocer tus intereses, habilidades y expectativas. No existen respuestas correctas o incorrectas. Esta aventura se trata de descubrir qué te interesa.';
 const analysisLines=['Organizando tus respuestas','Preparando tu perfil','Explorando caminos profesionales','Preparando tus recomendaciones'];
 const note='Las pensiones son referenciales. Verifícalas directamente con cada institución.';
 const select=(id:string)=>careers.find(c=>c.id===id);
@@ -24,9 +27,7 @@ try{
   const sample=sessionStorage.getItem('vocaquest-demo');
   if(sample){state=JSON.parse(sample);demo=true;}
 }catch{/* Session storage unavailable. */}
-let sound=true;
-try{sound=localStorage.getItem('vocaquest-sound')!=='0';}catch{/* Optional setting. */}
-setSound(sound);
+const musicByView:Partial<Record<View,Track>>={title:'title',avatar:'avatar',intro:'world',greeting:'interview',interview:'interview',analysis:'analysis',profile:'results',recommendations:'results',career:'results',compare:'results',catalog:'results'};
 let view:View='title', careerId='', detailReturn:View='catalog';
 let token=0, editing=false, query='';
 const existing=document.querySelector<HTMLElement>('#frame')!;
@@ -40,6 +41,8 @@ function save(){
   else {saved=state;writeAdventure(state);}
 }
 function go(next:View,focus=true){
+  closePlaza?.();closePlaza=undefined;
+  if(view!==next){lastDialogue='';const track=musicByView[next];if(track)gameAudio.track=track;if(next==='recommendations'&&view!=='compare'&&view!=='career')gameAudio.play('unlock');}
   view=next;
   root.dataset.view=next;
   render(focus);
@@ -79,17 +82,16 @@ function title(){
   left.append(el('h1','VocaQuest'),el('p','Tu futuro. Tu aventura.','vq-tagline'),
     el('p','Conoce tus intereses y fortalezas. Después, pon a prueba tu curiosidad en una misión profesional.','vq-lead'));
   const menu=el('div','','vq-menu');
-  menu.append(button('Jugar',newAdventure,'primary'));
-  if(saved||demo)menu.append(button('Continuar aventura',()=>go(state.phase)));
+  menu.append(button('Nueva aventura',newAdventure,'primary'));
+  if(saved||demo)menu.append(button('Continuar partida',()=>go(state.phase)));
   menu.append(button('Configuración',()=>go('settings')),button('Créditos',()=>go('credits')));
-  left.append(menu,group(button(sound?'Silenciar sonido':'Activar sonido',()=>{toggleSound();go('title');},'quiet'),
+  left.append(menu,group(button(gameAudio.music?'Silenciar música':'Activar música',()=>{toggleSound();go('title');},'quiet'),
     button('Modo demostración',()=>go('demo'),'quiet')));
-  const hero=el('div','','vq-hero');hero.append(artwork('city'),el('div','','vq-stars'));
+  const hero=el('div','','vq-hero');hero.append(artwork('city'),el('div','','vq-stars'),el('div','','vq-cloud'),el('div','','vq-cloud vq-cloud-small'));
   main.append(left,hero);root.append(main);
 }
 function toggleSound(){
-  sound=!sound;setSound(sound);
-  try{localStorage.setItem('vocaquest-sound',sound?'1':'0');}catch{/* Optional setting. */}
+  gameAudio.toggle('music');
 }
 function avatar(){
   const page=section('Elige a tu personaje');
@@ -103,18 +105,78 @@ function avatar(){
   alias.querySelector('input')?.addEventListener('keydown',e=>{if(e.key==='Enter')confirm();});
   page.append(grid,alias,group(button('Volver',()=>go('title')),button('Confirmar personaje',confirm,'primary')));
 }
-function lab(){
+function lab(mood:'calm'|'curious'|'smile'='calm'){
   const art=el('div','','vq-lab');
-  art.append(artwork('lab'),portrait('nova'));
+  art.append(artwork('lab'),portrait('nova',mood));
   return art;
+}
+let closePlaza:(()=>void)|undefined;
+let lastDialogue='';
+function arrival(){
+  const page=section('Ciudad Horizonte');
+  const stage=el('div','','vq-plaza');
+  const map=el('div','','vq-plaza-map');
+  const objective=el('div','Visita al profesor Nova para comenzar tu aventura','vq-plaza-objective');
+  const actions=el('div','','vq-plaza-actions');
+  const pad=el('div','','vq-plaza-pad');
+  const directions=new Set<string>();
+  for(const [direction,glyph,aria] of [['UP','↑','Arriba'],['LEFT','←','Izquierda'],['DOWN','↓','Abajo'],['RIGHT','→','Derecha']]){
+    const key=el('button',glyph,direction.toLowerCase());key.type='button';key.setAttribute('aria-label',aria);
+    key.addEventListener('pointerdown',e=>{
+      key.setPointerCapture(e.pointerId);directions.add(direction+':'+e.pointerId);
+    });
+    for(const event of ['pointerup','pointercancel','lostpointercapture'] as const)
+      key.addEventListener(event,e=>directions.delete(direction+':'+e.pointerId));
+    pad.append(key);
+  }
+  let talk=()=>{};
+  const interact=button('A · Hablar',()=>talk(),'primary',true);
+  const hint=el('p','Muévete con WASD, flechas o la cruceta. Pulsa E o A junto a Nova.','vq-plaza-hint');
+  actions.append(pad,interact);
+  stage.append(map,objective,actions);
+  page.append(stage,hint,button('Volver al menú',()=>go('title'),'quiet'));
+  const controller=new AbortController();
+  const clear=()=>directions.clear();
+  window.addEventListener('blur',clear,{signal:controller.signal});
+  closePlaza=()=>{controller.abort();directions.clear();};
+  let lastSave=0;
+  void import('./plaza.ts').then(module=>{
+    if(controller.signal.aborted||!map.isConnected)return;
+    const mounted=module.mountPlaza({
+      host:map,avatar:state.draft.avatar,position:state.draft.position,
+      change(point){
+        state.draft.position=point;
+        const now=performance.now();
+        if(now-lastSave>450){lastSave=now;save();}
+      },
+      near(value){interact.disabled=!value;hint.textContent=value?'Profesor Nova · Pulsa E o A para hablar.':'Muévete con WASD, flechas o la cruceta. Pulsa E o A junto a Nova.';},
+      talk:()=>{gameAudio.play('conversation');phase('greeting');},
+      directions
+    });
+    talk=mounted.talk;
+    closePlaza=()=>{controller.abort();mounted.destroy();save();};
+  }).catch(()=>{if(map.isConnected)hint.textContent='No se pudo cargar la plaza. Vuelve al menú e inténtalo de nuevo.';});
+}
+function novaBox(page:HTMLElement,text:string,key:string,mood:'calm'|'curious'|'smile'){
+  const stage=el('div','','vq-nova-stage');
+  stage.append(lab(mood));
+  const {dialog,header,line,options}=createDialogue('Profesor Nova');
+  dialog.classList.add('vq-nova-dialog');
+  header.prepend(portrait('nova',mood));
+  const skip=button('Mostrar texto completo',()=>{},'vq-skip');
+  header.append(skip);
+  stage.append(dialog);page.append(stage);
+  if(lastDialogue===key){line.textContent=text;skip.hidden=true;}
+  else {
+    lastDialogue=key;
+    typeDialogue(line,text,skip,()=>gameAudio.play('type'));
+  }
+  return options;
 }
 function introduction(){
   const page=section('Laboratorio de Nova');
-  page.append(lab());
-  const panel=el('section','','vq-dialog');
-  panel.append(el('h2','Profesor Nova'),el('p',intro),
-    group(button('Volver',()=>go('avatar')),button('Empezar entrevista',()=>phase('interview'),'primary')));
-  page.append(panel);
+  novaBox(page,intro,'greeting','smile').append(group(button('Volver a la plaza',()=>phase('intro')),
+    button('Empezar entrevista',()=>phase('interview'),'primary')));
 }
 function answer(key:string,value:string|string[]|undefined){
   if(value===undefined)delete state.draft.answers[key];
@@ -122,8 +184,9 @@ function answer(key:string,value:string|string[]|undefined){
   save();
 }
 function nextQuestion(delta:number){
+  gameAudio.play('confirm');
   const step=state.draft.step+delta;
-  if(step<0){phase('intro');return;}
+  if(step<0){phase('greeting');return;}
   if(step>=questions.length){state.profile=profileFrom(state.draft);editing=false;startAnalysis();return;}
   state.draft.step=step;save();go('interview');
 }
@@ -135,9 +198,8 @@ function interview(){
   const meter=el('progress');meter.max=questions.length;meter.value=index+1;
   meter.setAttribute('aria-label','Avance de la entrevista');
   page.append(meter,el('p','Pregunta '+(index+1)+' de '+questions.length,'muted'));
-  const dialog=el('section','','vq-dialog');
-  const head=el('div','','vq-speaker');head.append(portrait('nova'),el('strong','Profesor Nova'));
-  dialog.append(head,el('h2',q.text));
+  const segue=index===0||questions[index-1].chapter!==q.chapter?chapterLead[q.chapter]+' ':'';
+  const dialog=novaBox(page,segue+q.text,q.key,index===questions.length-1?'smile':q.kind==='multi'?'curious':'calm');
   const current=a[q.key];
   const val=(key:string)=>typeof a[key]==='string'?a[key] as string:'';
   const altKey=q.key+'-extra';
@@ -202,7 +264,7 @@ function interview(){
   if(editing)actions.append(button('Guardar y volver a la ficha',()=>{
     state.profile=profileFrom(state.draft);state.recommendations=[];editing=false;phase('profile');
   }));
-  actions.append(next);dialog.append(actions);page.append(dialog);
+  actions.append(next);dialog.append(actions);
 }
 function startAnalysis(){
   if(!state.profile)return;
@@ -251,18 +313,23 @@ function see(c:Career,from:View){
   careerId=c.id;detailReturn=from;
   state.journal.explored=[...new Set([...state.journal.explored,c.id])];save();go('career');
 }
-function launch(id:string){
+function launch(id:string,original=false){
   state.journal.selected=id;state.journal.explored=[...new Set([...state.journal.explored,id])];save();
   const player=profile();
-  launchMission(id,{...player,apodo:player.apodo||people[player.avatar].name},state.recommendations.map(r=>r.careerId),demo);
+  launchMission(id,{...player,apodo:player.apodo||people[player.avatar].name},state.recommendations.map(r=>r.careerId),demo,original);
 }
-function missionButton(c:Career,label:string){return button(missionRegistry[c.id]?label:'Próximamente',()=>launch(c.id),'primary',!missionRegistry[c.id]);}
+function missionButton(c:Career,label:string){return button(missionRegistry[c.id]?label:label==='Experimentar profesión'?'Experimentar profesión · Próximamente':'Próximamente',()=>launch(c.id),'primary',!missionRegistry[c.id]);}
 function careerCard(c:Career,from:View,reason?:string){
   const card=el('article','','vq-card');
   card.append(artwork('career',Number(c.id.slice(1))||0),el('p',c.area,'vq-kicker'),el('h2',c.nombre),
     el('p',c.tipo+' · '+duration(c),'muted'));
   if(reason)card.append(el('p',reason));
-  card.append(group(button('Ver profesión',()=>see(c,from)),missionButton(c,'Explorar misión')));
+  if(reason){
+    const details=el('dl','','vq-result-details');
+    details.append(pair('Costos referenciales',cost(c)),pair('Requisitos',values(c.requisitos)),pair('Salidas laborales',values(c.salidas_laborales)));
+    card.append(details);
+  }
+  card.append(group(button('Ver profesión',()=>see(c,from)),missionButton(c,reason?'Experimentar profesión':'Explorar misión')));
   return card;
 }
 function recommendations(){
@@ -289,6 +356,7 @@ function career(){
   page.append(panel,group(button('Regresar',()=>go(detailReturn)),button(favorite?'Quitar de favoritos':'Añadir a favoritos',()=>{
     state.journal.favorite=favorite?state.journal.favorite.filter(id=>id!==c.id):[...state.journal.favorite,c.id];save();go('career');
   }),missionButton(c,'Iniciar simulación')));
+  if(c.id==='C21')page.append(button('Abrir caso original: El contrato del influencer',()=>launch(c.id,true),'quiet'));
 }
 function compare(){
   const page=section('Comparador profesional');
@@ -326,15 +394,15 @@ function journal(){
   const panel=el('section','','vq-panel');
   const dl=el('dl','','vq-details');const names=(ids:string[])=>values(ids.flatMap(id=>select(id)?.nombre??[]));
   dl.append(pair('Profesiones exploradas',names(j.explored)),pair('Profesiones favoritas',names(j.favorite)),
-    pair('Misión de Derecho',game?.ending?'Capítulo completado · El contrato del influencer':game?'En curso · Objetivo '+(game.mission+1)+' de 7':'Por explorar'));
+    pair('Misión de Derecho',game?.ending?'Capítulo completado · El expediente perdido':game?'En curso · Objetivo '+(game.mission+1)+' de 7':'Por explorar'));
   panel.append(dl,field('Actividades que disfruté',j.likes,value=>{j.likes=value;save();},'area',800),
     field('Reflexiones personales',j.reflection,value=>{j.reflection=value;save();},'area',1200));
   page.append(panel,button('Volver al menú',()=>go('title')));
 }
 function settings(){
   const page=section('Configuración');
-  page.append(group(button(sound?'Sonido · Activado':'Sonido · Desactivado',()=>{toggleSound();go('settings');}),
-    button('Borrar datos de la partida',()=>go('erase')),button('Volver',()=>go('title'))));
+  const panel=el('section','','vq-panel');panel.append(audioSettings(gameAudio));page.append(panel);
+  page.append(group(button('Borrar datos de la partida',()=>go('erase')),button('Volver',()=>go('title'))));
 }
 function erase(){
   const page=section('Borrar datos de la partida');
@@ -357,7 +425,7 @@ function demoMenu(){
   }));
   page.append(grid,button('Volver',()=>go('title')));
 }
-const routes:Record<View,()=>void>={title,avatar,intro:introduction,interview,analysis:renderAnalysis,profile:renderProfile,
+const routes:Record<View,()=>void>={title,avatar,intro:arrival,greeting:introduction,interview,analysis:renderAnalysis,profile:renderProfile,
   recommendations,career,compare,journal,catalog,settings,credits,demo:demoMenu,erase};
 function render(focus=true){
   root.replaceChildren();top();routes[view]();

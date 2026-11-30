@@ -1,3 +1,4 @@
+import { audioManager } from '../game/audio.ts';
 import type { Career } from './model.ts';
 export const money=new Intl.NumberFormat('es-PE',{style:'currency',currency:'PEN',maximumFractionDigits:0});
 export function el<K extends keyof HTMLElementTagNameMap>(tag:K,content='',className=''){
@@ -6,24 +7,11 @@ export function el<K extends keyof HTMLElementTagNameMap>(tag:K,content='',class
   if(className)node.className=className;
   return node;
 }
-let sound=true;
-let audio:AudioContext|undefined;
-export function setSound(enabled:boolean){sound=enabled;}
-function clickTone(){
-  if(!sound)return;
-  try{
-    audio??=new AudioContext();
-    if(audio.state==='suspended')void audio.resume().catch(()=>{});
-    const oscillator=audio.createOscillator(),gain=audio.createGain();
-    oscillator.type='triangle';oscillator.frequency.setValueAtTime(540,audio.currentTime);
-    oscillator.frequency.setValueAtTime(680,audio.currentTime+.035);
-    gain.gain.setValueAtTime(.045,audio.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audio.currentTime+.09);
-    oscillator.connect(gain);gain.connect(audio.destination);oscillator.start();oscillator.stop(audio.currentTime+.1);
-  }catch{/* Optional audio. */}
-}
+export const gameAudio=audioManager;
+document.addEventListener('pointerdown',()=>gameAudio.enable(),{once:true});
 export function button(label:string,action:()=>void,variant='',disabled=false){
   const b=el('button',label,variant);b.type='button';b.disabled=disabled;
-  b.addEventListener('click',()=>{clickTone();action();});
+  b.addEventListener('click',()=>{gameAudio.enable();gameAudio.play('select');action();});
   return b;
 }
 export function group(...children:HTMLElement[]){

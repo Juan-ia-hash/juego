@@ -1,14 +1,14 @@
 import type Phaser from 'phaser';
-import { people } from './derecho.ts';
-import type { Person } from './derecho.ts';
+import { sharedCharacter } from './derecho.ts';
+import type { Person, Character } from './derecho.ts';
 
 export type Facing = 'front' | 'back' | 'left' | 'right';
-export function sprite(scene:Phaser.Scene, parent:Phaser.GameObjects.Container, x:number,y:number,id:Person,scale=1) {
+export function sprite(scene:Phaser.Scene, parent:Phaser.GameObjects.Container, x:number,y:number,id:Person,scale=1,p:Character=sharedCharacter(id)) {
   const art=scene.add.graphics();
   const body=scene.add.container(x,y,[art]).setScale(scale);
   parent.add(body);
   let last='';
-  const p=people[id];
+
   const hex=(s:string)=>parseInt(s.slice(1),16);
   function pose(facing:Facing='front',step=0,blink=false,expression='serena',gesture=false) {
     const key=[facing,step,blink,expression,gesture].join(':');

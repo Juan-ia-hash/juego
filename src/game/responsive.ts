@@ -2,8 +2,8 @@ export type LayoutMode = 'desktop' | 'portrait' | 'landscape';
 export const desktopSize = { width: 480, height: 320 };
 export const layouts = {
   desktop: { minZoom: 1, maxZoom: 1, follow: 0, bias: 0 },
-  portrait: { minZoom: 1.65, maxZoom: 2, follow: 105, bias: .035 },
-  landscape: { minZoom: 1.5, maxZoom: 2, follow: 95, bias: .025 }
+  portrait: { minZoom: 1.65, maxZoom: 2, follow: 95, bias: .09 },
+  landscape: { minZoom: 1.5, maxZoom: 2, follow: 90, bias: .06 }
 } as const;
 
 export function layoutMode(width:number,height:number,touch:boolean):LayoutMode {

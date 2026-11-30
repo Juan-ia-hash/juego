@@ -1,8 +1,16 @@
+import { availableCampaigns, original } from './game/campaign.ts';
+import { currentStory } from './game/state.ts';
 import Phaser from 'phaser';
 import { Rpg } from './game/Rpg.ts';
 import { currentLayout, desktopSize } from './game/responsive.ts';
 import './style.css';
 
+void start();
+async function start(){
+const params=new URLSearchParams(location.search);
+const id=params.get('mision')??'C21';
+const loader=availableCampaigns[id as keyof typeof availableCampaigns];
+const campaign=currentStory()==='original'||!loader?original:await loader();
 const frame=document.querySelector<HTMLElement>('#frame')!;
 const mode=currentLayout();
 frame.dataset.layout=mode;
@@ -17,5 +25,7 @@ new Phaser.Game({
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
   audio: { noAudio: true },
   banner: false,
-  scene: [Rpg]
+  scene: [new Rpg(campaign)]
 });
+
+}

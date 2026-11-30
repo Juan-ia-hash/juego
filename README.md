@@ -1,6 +1,6 @@
 # Mi primer día · Descubre tu futuro
 
-RPG de orientación vocacional en español. En **Derecho** empiezas en una calle de Lima, entrevistas a un cliente, revisas cuatro documentos y negocias el primer caso de tu personaje. Medicina y Psicología se muestran como próximas experiencias.
+RPG de orientación vocacional en español. En **Derecho** llegas a Ciudad Horizonte para investigar El expediente perdido. El caso anterior, El contrato del influencer, sigue disponible con su guardado propio. Medicina y Psicología se muestran como próximas experiencias.
 
 ## Ejecutar en Windows PowerShell
 
@@ -59,3 +59,12 @@ La ruta principal abre el orientador. La entrevista, los favoritos y el diario s
 - Para probar solo el RPG, abre la ruta con `?juego=1`. Desde una misión iniciada en VocaQuest, usa el menú de pausa para guardar y regresar al diario.
 
 La recomendación por reglas se ejecuta localmente. Para integrar un agente futuro, inyecta el transporte en `adaptAgent`, sustituye el mock y actualiza los textos que identifican la demostración.
+
+
+## Plantilla de simulaciones V2.0
+
+El [caso de Derecho](src/game/stories/expediente.json) describe los personajes, las escenas, los capítulos, las misiones, los objetos, las decisiones y los desenlaces. `campaign.ts` convierte esos datos en reglas de exploración, desbloqueos y progreso. Registra el cargador de cada caso en `availableCampaigns` con el ID oficial de su profesión. Las escenas del estudio y las conversaciones ilustradas se cargan al entrar por primera vez.
+
+Pulsa **I** para abrir el inventario o **M** para consultar la misión. En móvil, usa **Expediente** y **Misiones**. VocaQuest enlaza los dos casos desde la ficha de Derecho. También puedes abrir el anterior directamente con `?juego=1&caso=original`.
+
+Consulta [ARTE.md](ARTE.md) para ver la procedencia de los recursos visuales y las alternativas con licencia compatible.

@@ -24,10 +24,13 @@ export const people = {
   nico: { name: 'Nico', role: 'Abogado junior', jacket: '#8f6a9f', hair: '#242437', skin: '#976145', long: false },
   reception: { name: 'Recepcionista', role: 'Recepción', jacket: '#ad763e', hair: '#302117', skin: '#a56142', long: true },
   valeria: { name: 'Dra. Valeria', role: 'Abogada supervisora', jacket: '#30466e', hair: '#261f1c', skin: '#bb805c', long: true },
+  elena: { name: 'Elena Ríos', role: 'Clienta del estudio', jacket: '#c35570', hair: '#40273e', skin: '#d79874', long: true },
   max: { name: 'Max', role: 'Cliente', jacket: '#8657a2', hair: '#55351f', skin: '#e2a573', long: false },
   torres: { name: 'Sr. Torres', role: 'Representante de la empresa', jacket: '#666675', hair: '#403c38', skin: '#ba8568', long: false }
 };
-export type Person = keyof typeof people;
+export type Character = typeof people.iris;
+export type Person = string;
+export const sharedCharacter=(id:Person):Character=>people[id as keyof typeof people]??people.reception;
 type Scene = 'reception' | 'valeria' | 'interview' | 'negotiation';
 type Choice = { label: string; reply: string; next?: string; patch?: Partial<Save> };
 export type Node = {

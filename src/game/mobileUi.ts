@@ -1,3 +1,4 @@
+import { createDialogue } from './dialogueUi.ts';
 type Entry={ label:string; action:()=>void; disabled?:boolean };
 export type Direction='UP'|'LEFT'|'DOWN'|'RIGHT';
 
@@ -33,15 +34,17 @@ export class MobileUi {
     screen.append(panel);this.root.append(screen);
     return panel;
   }
-  explore(objective:string,alias:string,inventory:()=>void,interact:()=>void,pause:()=>void,
+  explore(chapter:string,objective:string,alias:string,inventory:()=>void,interact:()=>void,pause:()=>void,missions:()=>void,
     setDirection:(direction:Direction,id:number,down:boolean)=>void){
     const header=element('div','','mobile-hud');
     const information=element('div','','mobile-objective');
     const area=element('strong'), mission=element('span',objective);
-    information.append(area,mission);
+    information.append(element('strong',chapter,'quest-chapter'),area,mission);
     const bag=this.button({label:'Expediente',action:inventory},'mobile-bag');
     bag.append(element('small',alias));
-    header.append(information,bag);
+    const shortcuts=element('div','','quest-shortcuts');
+    shortcuts.append(bag,this.button({label:'Misiones',action:missions},'mobile-bag'));
+    header.append(information,shortcuts);
     const controls=element('div','','mobile-controls');
     const dpad=element('div','','mobile-dpad');
     for(const [direction,glyph,label] of [['UP','↑','Arriba'],['LEFT','←','Izquierda'],['DOWN','↓','Abajo'],['RIGHT','→','Derecha']] as const){
@@ -69,14 +72,8 @@ export class MobileUi {
     return {area,hint};
   }
   dialog(speaker:string){
-    const dialog=element('section','','mobile-dialog');
-    const header=element('div','','mobile-dialog-header');
-    const name=element('strong',speaker);
-    const body=element('div','','mobile-dialog-body');
-    const line=element('p','','mobile-dialog-line');
-    const options=element('div','','mobile-dialog-options');
-    header.append(name);
-    body.append(line,options);dialog.append(header,body);this.root.append(dialog);
-    return {dialog,header,line,options};
+    const panel=createDialogue(speaker);
+    this.root.append(panel.dialog);
+    return panel;
   }
 }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {readCsv} from './csv.ts';
 import {loadCareers,loadSamples,subjects} from './model.ts';
-import {profileFrom,questions} from './interview.ts';
+import {chapters,chapterLead,profileFrom,questions} from './interview.ts';
 import {mockRecommendations} from './recommend.ts';
 import {missionRegistry} from './bridge.ts';
 
@@ -14,6 +14,8 @@ assert.equal(samples.length,10);
 assert.equal(new Set(samples.map(p=>p.id)).size,10);
 assert.equal(careers.find(c=>missionRegistry[c.id])?.nombre,'Derecho');
 assert.equal(questions.length,16);
+assert.equal(new Set(questions.map(q=>q.chapter)).size,6);
+assert.equal(chapterLead.length,chapters.length);
 assert.deepEqual(readCsv('\ufeffid,dato\r\n1,"título; uno, dos ""tres"""'),[{id:'1',dato:'título; uno, dos "tres"'}]);
 const profile=profileFrom({avatar:'sol',alias:'Astral',step:0,answers:{
   age:'Otra edad','age-extra':'18',city:'Otra ciudad','city-extra':'Tacna',interests:['Debatir y defender ideas'],
